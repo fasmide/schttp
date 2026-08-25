@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"path"
+	"time"
 
 	"github.com/fasmide/schttp/packer"
 	"github.com/spf13/viper"
@@ -18,6 +19,12 @@ type Sink struct {
 	ID      string
 	channel ssh.Channel
 }
+
+// SinkTimeout is the time an unclaimed sink - ie. an upload attempt
+// for which no one has started downloading the resulting archive
+// yet - is kept around before its channel is closed
+// - this prevents socket exhaustion caused by abandoned uploads
+const SinkTimeout = 5 * time.Minute
 
 // SinkBanner is printed out when ready to stream files
 const SinkBanner = `    -----------------------
