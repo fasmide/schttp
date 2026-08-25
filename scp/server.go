@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fasmide/hostkeys"
 	"github.com/fasmide/schttp/packer"
@@ -120,6 +121,28 @@ func (s *Server) Source(id string) (io.ReaderFrom, error) {
 		return source, nil
 	}
 	return nil, fmt.Errorf("%s does not exist", id)
+}
+
+// expireSink closes a sink which has not been claimed by an http
+// download within SinkTimeout - the upload attempt will then fail on
+// the remote client and the connection is released
+func (s *Server) expireSink(sink *Sink) {
+	s.Lock()
+	defer s.Unlock()
+
+	// the sink has been claimed - nothing to do
+	if current, exists := s.sinks[sink.ID]; !exists || current != sink {
+		return
+	}
+
+	delete(s.sinks, sink.ID)
+
+	log.Printf("Sink from %s with id %s timed out", sink.channel.RemoteAddr().String(), sink.ID)
+
+	// tell the remote client its upload attempt has expired
+	fmt.Fprint(sink.channel.Stderr(), "    Your upload attempt timed out - please try again\n")
+	sink.channel.SendRequest("exit-status", false, ssh.Marshal(&ExitStatus{Status: 1}))
+	sink.channel.Close()
 }
 
 // Shutdown sends a message to all clients with transfers that have yet to start
@@ -240,6 +263,14 @@ func (s *Server) acceptSCP(c net.Conn) {
 					}
 					s.sinks[sink.ID] = sink
 					s.Unlock()
+
+					// expire the sink if it is not claimed - ie. no one
+					// downloads the resulting archive - within SinkTimeout
+					// - this prevents socket exhaustion through abandoned
+					//   upload attempts
+					time.AfterFunc(SinkTimeout, func() {
+						s.expireSink(sink)
+					})
 
 					req.Reply(true, nil)
 					continue
